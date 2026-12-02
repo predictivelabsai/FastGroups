@@ -25,6 +25,7 @@ def main():
     ap.add_argument("--upload", action="store_true", help="post a text, an image and a video")
     ap.add_argument("--persona", default="Mari Tamm")
     ap.add_argument("--group", default="Tartu jooksuklubi")
+    ap.add_argument("--host-map", default="", help='pre-DNS check, e.g. "groups.fastsme.com=191.218.164.166"')
     args = ap.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -38,8 +39,12 @@ def main():
         print("saved", p)
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1, locale="et-EE")
+        launch_args, insecure = [], False
+        if args.host_map:
+            host, ip = args.host_map.split("=", 1)
+            launch_args, insecure = [f"--host-resolver-rules=MAP {host} {ip}"], True
+        browser = pw.chromium.launch(args=launch_args)
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1, locale="et-EE", ignore_https_errors=insecure)
         page = ctx.new_page()
         page.goto(args.base + "/login")
         shot(page, "login")
@@ -79,7 +84,7 @@ def main():
         shot(page, "new-group")
         page.keyboard.press("Escape")
         # mobile
-        m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        m = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, ignore_https_errors=insecure)
         m.add_cookies(ctx.cookies())
         mp = m.new_page()
         mp.goto(args.base + "/")
