@@ -10,7 +10,7 @@ RUN templ generate && CGO_ENABLED=0 go test ./... && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/fastgroups .
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app && mkdir -p /data && chown app /data
+RUN apk add --no-cache ca-certificates tzdata curl && adduser -D -u 10001 app && mkdir -p /data && chown app /data
 COPY --from=build /out/fastgroups /usr/local/bin/fastgroups
 USER app
 ENV PORT=8080 DATA_DIR=/data
