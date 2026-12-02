@@ -1,0 +1,6 @@
+.git
+data
+*.sqlite*
+docs/demo
+.env
+.env.*

@@ -1,0 +1,335 @@
+package main
+
+import "fmt"
+
+templ LoginPage(users []User, next, errMsg string) {
+	@Layout("FastGroups · Logi sisse") {
+		<main class="login">
+			<section class="login-card">
+				<div class="login-head">
+					@Wordmark()
+					<span class="version-chip" data-testid="app-version">{ VersionLabel() }</span>
+				</div>
+				<h1>Grupivestlused, mis tunduvad tuttavad.</h1>
+				<p class="lede">Avatud lähtekoodiga demo: grupid, vestlus, pildid ja videod. Kõik inimesed, grupid ja sõnumid on <strong>sünteetilised</strong>.</p>
+				if errMsg != "" {
+					<p class="form-error" role="alert">Palun vali demo-kasutaja või sisesta nimi.</p>
+				}
+				<h2>Vali demo-kasutaja</h2>
+				<form method="post" action="/login" class="persona-grid">
+					<input type="hidden" name="next" value={ next }/>
+					for _, u := range users {
+						<button type="submit" name="user_id" value={ idStr(u.ID) } class="persona" data-testid="persona">
+							@Avatar(u.Name, u.Color, "md")
+							<span class="persona-text"><strong>{ u.Name }</strong><small>{ u.About }</small></span>
+						</button>
+					}
+				</form>
+				<div class="or"><span>või</span></div>
+				<form method="post" action="/login" class="guest-form">
+					<input type="hidden" name="next" value={ next }/>
+					<label for="guest-name">Liitu oma nimega</label>
+					<div class="row">
+						<input id="guest-name" name="name" maxlength="40" placeholder="Sinu nimi" autocomplete="name" required/>
+						<button class="btn btn-primary" type="submit">Alusta</button>
+					</div>
+				</form>
+				<p class="fineprint">Demo ei kasuta tehisintellekti ega päris isikuandmeid. Lähtekood: <a href="https://github.com/predictivelabsai/FastGroups">github.com/predictivelabsai/FastGroups</a></p>
+			</section>
+		</main>
+	}
+}
+
+templ AppPage(v View, groups []Group, cd *ChatData) {
+	@Layout(pageTitle(cd)) {
+		<div class={ "app", templ.KV("show-chat", cd != nil) } id="app" data-me={ idStr(v.Me.ID) }>
+			<aside class="sidebar" aria-label="Grupid">
+				<header class="side-head">
+					@Wordmark()
+					@VersionChip(v)
+					<div class="side-actions">
+						<button class="icon-btn" title="Uus grupp" aria-label="Uus grupp" hx-get="/new" hx-target="#modal" hx-swap="innerHTML" data-testid="new-group">
+							@Icon("plus")
+						</button>
+						<form method="post" action="/logout">
+							<button class="icon-btn" title="Logi välja" aria-label="Logi välja">
+								@Icon("logout")
+							</button>
+						</form>
+					</div>
+				</header>
+				<div class="me-row">
+					@Avatar(v.Me.Name, v.Me.Color, "sm")
+					<span>{ v.Me.Name }</span>
+				</div>
+				<label class="search">
+					@Icon("search")
+					<input type="search" name="q" placeholder="Otsi gruppe" autocomplete="off"
+						hx-get="/partials/groups" hx-trigger="input changed delay:250ms, search" hx-target="#group-list" hx-swap="innerHTML" hx-include="#active-id"/>
+				</label>
+				<input type="hidden" id="active-id" name="active" value={ activeID(cd) }/>
+				<nav id="group-list" class="group-list">
+					@GroupList(v, groups, groupIDOf(cd))
+				</nav>
+			</aside>
+			if cd != nil {
+				@ChatPane(v, cd)
+			} else {
+				<section id="chat" class="chat chat-empty">
+					<div class="empty">
+						@Mark("72")
+						<h2>FastGroups</h2>
+						<p>Vali vasakult grupp või loo uus. Saada sõnumeid, pilte ja videoid kogu grupile.</p>
+						<p class="muted small">Demo sünteetiliste andmetega · ilma tehisintellektita</p>
+					</div>
+				</section>
+			}
+			<div id="drawer" class="drawer" aria-live="polite"></div>
+			<div id="modal"></div>
+			<div id="lightbox" class="lightbox" hidden></div>
+		</div>
+	}
+}
+
+templ GroupList(v View, groups []Group, active int64) {
+	if len(groups) == 0 {
+		<p class="muted pad">Gruppe ei leitud.</p>
+	}
+	{{ shownDiscover := false }}
+	for _, g := range groups {
+		if !g.IsMember && !shownDiscover {
+			{{ shownDiscover = true }}
+			<div class="list-section">Avasta gruppe</div>
+		}
+		<a href={ templ.SafeURL(fmt.Sprintf("/g/%d", g.ID)) } class={ "group-item", templ.KV("active", g.ID == active) }
+			data-group={ idStr(g.ID) } data-testid="group-item"
+			hx-get={ fmt.Sprintf("/g/%d", g.ID) } hx-target="#chat" hx-swap="outerHTML" hx-push-url="true">
+			@GroupAvatar(g, "md")
+			<span class="gi-main">
+				<span class="gi-top"><strong class="gi-name">{ g.Name }</strong><time class={ "gi-time", templ.KV("unread", g.Unread > 0) }>{ v.listTime(g.LastAt) }</time></span>
+				<span class="gi-bottom">
+					<span class="gi-last">
+						if !g.IsMember {
+							{ plural(g.Members, "liige", "liiget") } · { g.Description }
+						} else if g.LastAuthor != "" {
+							{ firstName(g.LastAuthor) }: { g.LastText }
+						} else {
+							{ g.LastText }
+						}
+					</span>
+					if g.Unread > 0 {
+						<span class="badge" data-testid="unread">{ idStr(int64(g.Unread)) }</span>
+					}
+				</span>
+			</span>
+		</a>
+	}
+}
+
+templ ChatPane(v View, cd *ChatData) {
+	<section id="chat" class="chat" data-group={ idStr(cd.Group.ID) } data-title={ cd.Group.Name }>
+		<header class="chat-head">
+			<a href="/" class="icon-btn back" aria-label="Tagasi gruppide juurde" data-back>
+				@Icon("back")
+			</a>
+			<button class="chat-title" hx-get={ fmt.Sprintf("/g/%d/info", cd.Group.ID) } hx-target="#drawer" hx-swap="innerHTML" data-testid="group-info">
+				@GroupAvatar(cd.Group, "sm")
+				<span class="ct-text">
+					<strong>{ cd.Group.Name }</strong>
+					<small>{ memberNames(cd.Members, v.Me.ID) }</small>
+				</span>
+			</button>
+			<button class="icon-btn" aria-label="Grupi info" hx-get={ fmt.Sprintf("/g/%d/info", cd.Group.ID) } hx-target="#drawer" hx-swap="innerHTML">
+				@Icon("info")
+			</button>
+		</header>
+		<div class="messages" id="messages" data-testid="messages">
+			if cd.HasMore && len(cd.Messages) > 0 {
+				@LoadOlder(cd.Group.ID, cd.Messages[0].ID)
+			}
+			@MessageRun(v, cd.Messages)
+		</div>
+		if cd.Group.IsMember {
+			<form class="composer" id="composer" action={ templ.SafeURL(fmt.Sprintf("/g/%d/messages", cd.Group.ID)) } method="post" enctype="multipart/form-data" data-testid="composer">
+				<div class="attach-preview" id="attach-preview" hidden></div>
+				<div class="composer-row">
+					<label class="icon-btn attach" title="Lisa pilt või video" aria-label="Lisa pilt või video">
+						@Icon("clip")
+						<input type="file" name="file" id="file-input" accept="image/*,video/mp4,video/webm,video/quicktime" hidden data-testid="file-input"/>
+					</label>
+					<textarea name="body" id="body-input" rows="1" placeholder="Kirjuta sõnum" maxlength="4000" data-testid="body-input"></textarea>
+					<button class="send" type="submit" aria-label="Saada" data-testid="send">
+						@Icon("send")
+					</button>
+				</div>
+				<div class="upload-bar" hidden><span></span></div>
+			</form>
+		} else {
+			<form class="join-bar" method="post" action={ templ.SafeURL(fmt.Sprintf("/g/%d/join", cd.Group.ID)) }>
+				<span>Sa ei ole selle grupi liige.</span>
+				<button class="btn btn-primary" type="submit" data-testid="join">Liitu grupiga</button>
+			</form>
+		}
+	</section>
+}
+
+templ LoadOlder(gid, before int64) {
+	<button class="load-older" hx-get={ fmt.Sprintf("/g/%d/older?before=%d", gid, before) } hx-swap="outerHTML">Laadi vanemad sõnumid</button>
+}
+
+templ OlderMessages(v View, gid int64, msgs []Message, more bool) {
+	if more && len(msgs) > 0 {
+		@LoadOlder(gid, msgs[0].ID)
+	}
+	@MessageRun(v, msgs)
+}
+
+templ MessageRun(v View, msgs []Message) {
+	for i, m := range msgs {
+		if v.newDay(msgs, i) {
+			<div class="day"><span>{ v.dayLabel(m.CreatedAt) }</span></div>
+		}
+		@MessageBubble(v, m, showAuthor(msgs, i))
+	}
+}
+
+templ MessageBubble(v View, m Message, author bool) {
+	if m.Kind == "system" {
+		<div class="sys" id={ "m" + idStr(m.ID) } data-id={ idStr(m.ID) }><span>{ m.Body }</span></div>
+	} else {
+		<div class={ "msg", templ.KV("mine", m.UserID == v.Me.ID), templ.KV("theirs", m.UserID != v.Me.ID), templ.KV("first", author) } id={ "m" + idStr(m.ID) } data-id={ idStr(m.ID) } data-testid="message">
+			if m.UserID != v.Me.ID {
+				if author {
+					@Avatar(m.Author, m.Color, "xs")
+				} else {
+					<span class="avatar-spacer"></span>
+				}
+			}
+			<div class={ "bubble", templ.KV("has-media", m.Media != "") }>
+				if author && m.UserID != v.Me.ID {
+					<div class="author" style={ "color:" + m.Color }>{ m.Author }</div>
+				}
+				if m.Kind == "image" {
+					<button class="media-btn" data-lightbox={ mediaURL(m.Media) } aria-label="Ava pilt">
+						<img src={ mediaURL(m.Media) } alt={ firstNonEmpty(m.Body, "Pilt") } loading="lazy" data-testid="msg-image"/>
+					</button>
+				} else if m.Kind == "video" {
+					if m.Poster != "" {
+						<video src={ mediaURL(m.Media) } poster={ mediaURL(m.Poster) } controls playsinline preload="none" data-testid="msg-video"></video>
+					} else {
+						<video src={ mediaURL(m.Media) } controls playsinline preload="metadata" data-testid="msg-video"></video>
+					}
+				}
+				if m.Body != "" {
+					<div class="text">{ m.Body }</div>
+				}
+				<time class="stamp" datetime={ m.CreatedAt.UTC().Format("2006-01-02T15:04:05Z") }>{ v.clock(m.CreatedAt) }</time>
+			</div>
+		</div>
+	}
+}
+
+templ GroupInfo(v View, g Group, members []Member, media []Message) {
+	<div class="drawer-panel" role="dialog" aria-label="Grupi info" data-testid="drawer">
+		<header class="drawer-head">
+			<button class="icon-btn" aria-label="Sulge" data-close-drawer>
+				@Icon("close")
+			</button>
+			<strong>Grupi info</strong>
+		</header>
+		<div class="drawer-body">
+			<div class="info-hero">
+				@GroupAvatar(g, "xl")
+				<h2>{ g.Name }</h2>
+				<p class="muted">Grupp · { plural(len(members), "liige", "liiget") }</p>
+				if g.Description != "" {
+					<p class="desc">{ g.Description }</p>
+				}
+				<p class="muted small">Loodud { v.dayLabel(g.CreatedAt) }</p>
+			</div>
+			<section>
+				<h3>Meedia ({ idStr(int64(len(media))) })</h3>
+				if len(media) == 0 {
+					<p class="muted small">Pilte ega videoid veel pole.</p>
+				}
+				<div class="media-grid" data-testid="media-grid">
+					for _, m := range media {
+						if m.Kind == "image" {
+							<button class="tile" data-lightbox={ mediaURL(m.Media) }><img src={ mediaURL(m.Media) } alt="" loading="lazy"/></button>
+						} else if m.Poster != "" {
+							<a class="tile video-tile" href={ templ.SafeURL(fmt.Sprintf("#m%d", m.ID)) } data-close-drawer><img src={ mediaURL(m.Poster) } alt="" loading="lazy"/><span class="play">▶</span></a>
+						} else {
+							<a class="tile video-tile" href={ templ.SafeURL(fmt.Sprintf("#m%d", m.ID)) } data-close-drawer><video src={ mediaURL(m.Media) } preload="metadata" muted></video><span class="play">▶</span></a>
+						}
+					}
+				</div>
+			</section>
+			<section>
+				<h3>{ plural(len(members), "liige", "liiget") }</h3>
+				<ul class="members" data-testid="members">
+					for _, m := range members {
+						<li>
+							@Avatar(m.Name, m.Color, "sm")
+							<span class="m-text">
+								<strong>
+									{ m.Name }
+									if m.ID == v.Me.ID {
+										<span class="muted"> (sina)</span>
+									}
+								</strong>
+								<small>{ m.About }</small>
+							</span>
+							if m.Role == "admin" {
+								<span class="chip">Grupi admin</span>
+							}
+						</li>
+					}
+				</ul>
+			</section>
+			if g.IsMember {
+				<form method="post" action={ templ.SafeURL(fmt.Sprintf("/g/%d/leave", g.ID)) } class="danger-zone" onsubmit="return confirm('Kas lahkud grupist?')">
+					<button class="btn btn-danger" type="submit">Lahku grupist</button>
+				</form>
+			}
+		</div>
+	</div>
+}
+
+templ NewGroupForm(v View, users []User) {
+	<div class="modal-backdrop" data-close-modal>
+		<form class="modal" method="post" action="/groups" hx-post="/groups" onclick="event.stopPropagation()" data-testid="new-group-form">
+			<header class="drawer-head">
+				<button type="button" class="icon-btn" aria-label="Sulge" data-close-modal>
+					@Icon("close")
+				</button>
+				<strong>Uus grupp</strong>
+			</header>
+			<div class="modal-body">
+				<label>Grupi nimi<input name="name" maxlength="60" required placeholder="nt Pühapäevane jalgpall"/></label>
+				<label>Kirjeldus<textarea name="description" rows="2" maxlength="300" placeholder="Millest grupis räägitakse?"></textarea></label>
+				<fieldset class="emoji-pick">
+					<legend>Ikoon</legend>
+					for i, e := range emojiChoices {
+						<label><input type="radio" name="emoji" value={ e } checked?={ i == 0 }/><span>{ e }</span></label>
+					}
+				</fieldset>
+				<fieldset class="member-pick">
+					<legend>Lisa liikmeid</legend>
+					for _, u := range users {
+						if u.ID != v.Me.ID {
+							<label>
+								<input type="checkbox" name="members" value={ idStr(u.ID) }/>
+								@Avatar(u.Name, u.Color, "xs")
+								<span>{ u.Name }</span>
+							</label>
+						}
+					}
+				</fieldset>
+			</div>
+			<footer class="modal-foot">
+				<button type="button" class="btn" data-close-modal>Loobu</button>
+				<button type="submit" class="btn btn-primary">Loo grupp</button>
+			</footer>
+		</form>
+	</div>
+}
